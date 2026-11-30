@@ -223,6 +223,8 @@ fn send_to_filmcraft_renders_then_writes_and_opens() {
     assert!(names.len() == 1 && names[0].starts_with("c3-"), "only the design-drawn title renders: {names:?}");
     let sent = run(&mut s, "storyboard.sendToFilmCraft", json!({}));
     assert_eq!(sent["stage"], json!("opened"), "{sent}");
+    assert!(sent["message"].as_str().unwrap().contains("needs FilmCraft"), "{sent}");
+    assert_eq!(sent["filmcraftVersion"], json!(crate::fcproj_out::FILMCRAFT_VERSION));
     let path = dir.join("blossom.fcproj");
     assert!(path.is_file());
     let spawned = launcher.spawned.lock().unwrap().clone();
@@ -254,4 +256,20 @@ fn send_needs_filmcraft_and_title_problems_stop_it() {
     let err = s.execute("storyboard.sendToFilmCraft", &json!({})).unwrap_err().to_string();
     assert!(err.contains("problem"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// TF-8: the FilmCraft version AssetCraft names is the one it builds against, and the send says
+/// which FilmCraft opens the project.
+#[test]
+fn the_named_filmcraft_version_is_the_one_built_against() {
+    let toml = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml")).unwrap();
+    let tags: Vec<&str> = toml
+        .lines()
+        .filter(|l| l.starts_with("filmcraft-"))
+        .filter_map(|l| l.split("tag = \"v").nth(1)?.split('"').next())
+        .collect();
+    assert!(!tags.is_empty());
+    assert!(tags.iter().all(|t| *t == crate::fcproj_out::FILMCRAFT_VERSION), "{tags:?}");
+    let needs = crate::fcproj_out::filmcraft_needs();
+    assert!(needs.contains("0.20.1") && needs.contains(&filmcraft_format::SCHEMA_VERSION.to_string()), "{needs}");
 }

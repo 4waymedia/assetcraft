@@ -38,6 +38,16 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// The FilmCraft release whose project crates write the `.fcproj` (the `tag` of the
+/// `filmcraft-*` dependencies in the workspace `Cargo.toml`; a test keeps the two equal). An
+/// older FilmCraft can't read the project's schema and opens an empty one instead (TF-8).
+pub const FILMCRAFT_VERSION: &str = "0.20.1";
+
+/// One line saying which FilmCraft opens what we write.
+pub fn filmcraft_needs() -> String {
+    format!("needs FilmCraft {FILMCRAFT_VERSION} or newer (project schema {})", filmcraft_format::SCHEMA_VERSION)
+}
+
 /// Everything the writer worked out.
 #[derive(Debug)]
 pub struct FcprojPlan {
@@ -478,6 +488,8 @@ pub(crate) fn sb_write_fcproj(s: &mut Session, p: &Value) -> CmdResult {
     let mut out = summary;
     out["written"] = json!(true);
     out["bytes"] = json!(bytes);
+    out["filmcraftVersion"] = json!(FILMCRAFT_VERSION);
+    out["schema"] = json!(filmcraft_format::SCHEMA_VERSION);
     out["message"] = json!(format!(
         "Wrote {} for FilmCraft: {} title(s) you can edit there, {} as their render",
         plan.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -536,7 +548,13 @@ pub(crate) fn sb_send_to_filmcraft(s: &mut Session, p: &Value) -> CmdResult {
     match s.execute("file.openIn", &json!({ "app": "filmcraft", "paths": [path.clone()] })) {
         Ok(_) => {
             out["stage"] = json!("opened");
-            out["message"] = json!(format!("Sent to FilmCraft: {}", out["message"].as_str().unwrap_or_default()));
+            // FilmCraft can't tell us it opened the file (an older one only logs that it couldn't):
+            // say which FilmCraft reads it (TF-8).
+            out["message"] = json!(format!(
+                "Sent to FilmCraft: {} ({}; an older one opens an empty project)",
+                out["message"].as_str().unwrap_or_default(),
+                filmcraft_needs()
+            ));
         }
         Err(e) => {
             out["message"] = json!(format!("Wrote {path}; FilmCraft didn't open it ({e})"));

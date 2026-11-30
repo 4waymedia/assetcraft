@@ -357,7 +357,7 @@ static COMMANDS: &[CommandSpec] = &[
         "Write FilmCraft Project",
         "File",
         None,
-        "{dryRun?: bool, path?: string, overwrite?: bool} → {path, graphics: [clip], rendered: [clip], unrendered: [clip], problems, notes: [string], bytes, dryRun?, written?, message?} (FC-2, D-SF8: the Cut as a FilmCraft project — shots and the song as the OTIO carries them, read by FilmCraft's own importer; each in-app title a FilmCraft graphic clip you can edit there, built from the compositor's own layout of it (face, size, lines, plate, decor, finish; the in and out as keyframes), a card on V1, an overlay on V2 over its shot, its marker carrying `assetcraft clip <id> · <theme> · <design>`; a title drawn by a design goes as its render, so run storyboard.renderTitles first; `<name>.fcproj` beside the storyboard by default; `notes` lists what FilmCraft won't get)",
+        "{dryRun?: bool, path?: string, overwrite?: bool} → {path, graphics: [clip], rendered: [clip], unrendered: [clip], problems, notes: [string], bytes, dryRun?, written?, filmcraftVersion?, schema?, message?} (FC-2, D-SF8: the Cut as a FilmCraft project — shots and the song as the OTIO carries them, read by FilmCraft's own importer; each in-app title a FilmCraft graphic clip you can edit there, built from the compositor's own layout of it (face, size, lines, plate, decor, finish; the in and out as keyframes), a card on V1, an overlay on V2 over its shot, its marker carrying `assetcraft clip <id> · <theme> · <design>`; a title drawn by a design goes as its render, so run storyboard.renderTitles first; `<name>.fcproj` beside the storyboard by default; `notes` lists what FilmCraft won't get)",
         crate::fcproj_out::sb_write_fcproj
     ),
     cmd!(
@@ -366,7 +366,7 @@ static COMMANDS: &[CommandSpec] = &[
         "Send to FilmCraft",
         "File",
         None,
-        "{open?: bool (default true)} → {stage: rendering | written | opened, …} (SF1b-3: renders any title a design draws that isn't rendered yet, on the export thread — then `stage: rendering`; send again once storyboard.exportStatus is done, as the app does — else writes `<name>.fcproj` beside the storyboard (storyboard.writeFcproj: in-app titles as graphic clips you edit in FilmCraft) and opens it there (file.openIn); a title problem stops it, listed; disabled while FilmCraft isn't installed)",
+        "{open?: bool (default true)} → {stage: rendering | written | opened, …} (SF1b-3: renders any title a design draws that isn't rendered yet, on the export thread — then `stage: rendering`; send again once storyboard.exportStatus is done, as the app does — else writes `<name>.fcproj` beside the storyboard (storyboard.writeFcproj: in-app titles as graphic clips you edit in FilmCraft) and opens it there (file.openIn); a title problem stops it, listed; disabled while FilmCraft isn't installed; FilmCraft 0.20.1+ opens it, see writeFcproj's filmcraftVersion / schema)",
         crate::fcproj_out::sb_send_to_filmcraft
     ),
     cmd!(

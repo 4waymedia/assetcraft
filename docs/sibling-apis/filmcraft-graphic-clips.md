@@ -90,7 +90,10 @@ Video…:
    graphic clip). The answer is `{stage: "rendering"}`, and the app sends again by itself when
    `storyboard.exportStatus` says done; a cancelled or failed render drops the send.
 3. `storyboard.writeFcproj` writes `<name>.fcproj` beside the storyboard (`stage: "written"`).
-4. `file.openIn {app: "filmcraft"}` opens it (`stage: "opened"`).
+4. `file.openIn {app: "filmcraft"}` opens it (`stage: "opened"`). The message names the FilmCraft
+   that reads it (`fcproj_out::FILMCRAFT_VERSION`, kept equal to the `filmcraft-*` tag in
+   `Cargo.toml` by a test, and `filmcraft_format::SCHEMA_VERSION`): FilmCraft 0.20.1 or newer,
+   schema 17. An older FilmCraft opens an empty project and only logs why (TF-8, 2026-11-28).
 
 **D-SF9 (Paul, 2026-11-28): FilmCraft not installed.** The item is greyed out with the hover text
 "You can send to FilmCraft by installing it. Download direct from GitHub or ArtCraft."
