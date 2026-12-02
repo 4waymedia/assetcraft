@@ -1,6 +1,8 @@
 //! The window's own title bar and resize edges (W2b; Paul, 2026-11-05: in-app like Trellis).
-//! The storyboard design's global chrome: a 30 px bar — icon, "AssetCraft · <story or folder>",
-//! the menus on the same row — with ⎯ ▢ ✕ at the right. Everything the OS frame did is done
+//! Design 3a "Menus first" (`docs/design/top-bar-3a.md`, phase 1, 2026-12-02): a 32 px row —
+//! the icon, then the menus straight after it with hover pads, the window's title centred and
+//! dimmed ("<story or folder> — AssetCraft", `● Edited` beside it while unsaved), ⎯ ▢ ✕ at the
+//! right. Everything the OS frame did is done
 //! through `egui::ViewportCommand`: drag to move, double-click to maximize, the three buttons,
 //! and eight edge zones that start a resize. On macOS the native traffic lights stay (the app
 //! hides only the title), so the bar leaves room for them and draws no buttons. On the web the
@@ -9,11 +11,13 @@
 //! Only drawn when the app asked for it ([`crate::Navigator::with_custom_chrome`]), so headless
 //! and native-framed builds are unchanged.
 
-use crate::{Navigator, menu};
+use crate::{Navigator, menu, theme};
 use egui::{Color32, CursorIcon, Rect, ResizeDirection, Sense, Stroke, Ui, ViewportCommand, pos2, vec2};
 
-/// The bar's height (the design's 30 px).
-pub(crate) const HEIGHT: f32 = 30.0;
+/// The bar's height (design 3a's 32 px).
+pub(crate) const HEIGHT: f32 = 32.0;
+/// The gap the centred title keeps from the menus and the window controls; less room hides it.
+const TITLE_CLEAR: f32 = 16.0;
 /// Width of each window control.
 const CONTROL_W: f32 = 46.0;
 /// The invisible resize zone along each edge, in points.
@@ -26,15 +30,23 @@ const LEADING: f32 = 8.0;
 /// The app icon, 32 px, drawn at 16.
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/32x32/apps/ai.storyteller.assetcraft.png");
 
-/// What the bar says after "AssetCraft": the storyboard's name (with ` •` while it has unsaved
-/// changes, SF1), or the open folder.
+/// What the window is showing: the storyboard's name in Storyboard mode, the open folder in
+/// Organizer.
 fn context(nav: &Navigator) -> String {
     if nav.session.mode() == assetcraft_engine::Mode::Storyboard {
-        let name = nav.session.storyboard().map(|b| b.name.clone()).filter(|n| !n.is_empty()).unwrap_or_default();
-        if !name.is_empty() && nav.session.storyboard_dirty() { format!("{name} •") } else { name }
+        nav.session.storyboard().map(|b| b.name.clone()).unwrap_or_default()
     } else {
         nav.session.location().label()
     }
+}
+
+/// The centred title, "<story or folder> — AssetCraft" (just "AssetCraft" with neither), and
+/// whether to mark it `● Edited` (the storyboard has unsaved changes, SF1).
+fn caption(nav: &Navigator) -> (String, bool) {
+    let what = context(nav);
+    let title = if what.trim().is_empty() { "AssetCraft".to_owned() } else { format!("{what} — AssetCraft") };
+    let edited = nav.session.mode() == assetcraft_engine::Mode::Storyboard && nav.session.storyboard_dirty();
+    (title, edited)
 }
 
 /// Whether the window is maximized, as the OS last told us.
@@ -46,14 +58,13 @@ fn maximized(ctx: &egui::Context) -> bool {
 pub(crate) fn title_bar(nav: &mut Navigator, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let bar = ui.max_rect();
-    let dark = ui.visuals().dark_mode;
-    let fill = if dark { Color32::from_gray(0x1f) } else { Color32::from_gray(0xe8) };
-    let line = if dark { Color32::from_gray(0x2c) } else { Color32::from_gray(0xcf) };
-    ui.painter().rect_filled(bar, 0, fill);
-    ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0, line));
+    let c = theme::chrome(ui.visuals());
+    ui.painter().rect_filled(bar, 0, c.window);
+    ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0, c.border));
 
     // The bar itself moves the window (a drag) and maximizes it (a double-click). Widgets drawn
-    // after this take the pointer first, so menus and buttons still work.
+    // after this take the pointer first, so menus and buttons still work, and the empty space
+    // between the menus and the controls (the centred title included) stays draggable.
     let grab = ui.interact(bar, ui.id().with("chrome-grab"), Sense::click_and_drag());
     if grab.double_clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized(&ctx)));
@@ -61,30 +72,66 @@ pub(crate) fn title_bar(nav: &mut Navigator, ui: &mut Ui) {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
 
-    let text = if dark { Color32::from_gray(0xe0) } else { Color32::from_gray(0x20) };
-    let weak = Color32::from_gray(0x8c);
+    let (mut menus_end, mut controls_start) = (bar.left(), bar.right());
     ui.horizontal(|ui| {
         ui.set_height(HEIGHT);
+        // The gaps are the design's own: 8 after the icon, menu pads edge to edge.
+        ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(LEADING);
         if let Some(icon) = app_icon(nav, &ctx) {
             let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
             ui.painter().image(icon, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            ui.add_space(6.0);
+            ui.add_space(8.0);
         }
-        // `strong`, not the Inter SemiBold family: fonts installed this frame bind next frame,
-        // and the bar is drawn on the very first one.
-        ui.label(egui::RichText::new("AssetCraft").size(12.5).strong().color(text));
-        let what = context(nav);
-        if !what.is_empty() {
-            ui.label(egui::RichText::new(format!("· {what}")).size(12.0).color(weak));
-        }
-        ui.add_space(10.0);
-        menu::bar(nav, ui);
+        // Menus first: File is the first word after the icon, each title on a pad when hovered
+        // or open.
+        // The menu bar styles its own titles (egui's `menu_style`), so the pads go in there.
+        let pads = egui::style::StyleModifier::new(move |style: &mut egui::Style| {
+            egui::containers::menu::menu_style(style);
+            style.spacing.button_padding = vec2(9.0, 4.0);
+            let w = &mut style.visuals.widgets;
+            w.inactive.fg_stroke.color = c.text;
+            w.hovered.weak_bg_fill = c.border;
+            w.open.weak_bg_fill = c.border;
+            w.active.weak_bg_fill = c.border;
+        });
+        menu::bar_styled(nav, ui, egui::MenuBar::new().style(pads), Some((c.border, c.text)));
+        // Where the menu titles end (the menu bar itself claims the whole row); an open menu's
+        // items hang below the bar and don't count.
+        menus_end = nav
+            .state
+            .menu_rects
+            .iter()
+            .filter(|(_, r)| r.bottom() <= bar.bottom() + 1.0)
+            .map(|(_, r)| r.right())
+            .fold(bar.left(), f32::max);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            controls(ui, &ctx, text);
+            controls(ui, &ctx, c.text);
+            controls_start = ui.min_rect().left();
         });
     });
+
+    // The title, centred on the window; hidden when it can't clear the menus and the controls.
+    let (title, edited) = caption(nav);
+    let font = egui::FontId::proportional(12.0);
+    let painter = ui.painter();
+    let title_w = painter.layout_no_wrap(title.clone(), font.clone(), c.title).size().x;
+    let mark = "● Edited";
+    let mark_font = egui::FontId::proportional(10.0);
+    let mark_w =
+        if edited { 8.0 + painter.layout_no_wrap(mark.to_owned(), mark_font.clone(), c.edited).size().x } else { 0.0 };
+    let center = bar.center();
+    let (left, right) = (center.x - title_w / 2.0, center.x + title_w / 2.0 + mark_w);
+    let fits = left >= menus_end + TITLE_CLEAR && right <= controls_start - TITLE_CLEAR;
+    nav.state.chrome_title = fits.then(|| title.clone());
+    if fits {
+        painter.text(center, egui::Align2::CENTER_CENTER, &title, font, c.title);
+        if edited {
+            let at = pos2(center.x + title_w / 2.0 + 8.0, center.y);
+            painter.text(at, egui::Align2::LEFT_CENTER, mark, mark_font, c.edited);
+        }
+    }
 }
 
 /// ⎯ ▢ ✕ at the right (not on macOS, whose traffic lights stay native).
@@ -202,9 +249,8 @@ pub(crate) fn resize_edges(ctx: &egui::Context) {
     }
 }
 
-/// A caption drawn where the native title would have been (tests and screenshots).
+/// The centred title and whether it's marked `● Edited` (tests and screenshots).
 #[cfg(test)]
-pub(crate) fn caption_for_tests(nav: &Navigator) -> String {
-    let what = context(nav);
-    if what.is_empty() { "AssetCraft".into() } else { format!("AssetCraft · {what}") }
+pub(crate) fn caption_for_tests(nav: &Navigator) -> (String, bool) {
+    caption(nav)
 }

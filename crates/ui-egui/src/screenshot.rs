@@ -144,6 +144,10 @@ fn screenshot() {
     let session =
         Session::new(Arc::new(RealFs), Arc::new(RecordingLauncher::default()), assetcraft_engine::Prefs::default());
     let mut nav = Navigator::with_one_worker(session);
+    // `AC_CHROME=1`: the app's own title bar, as the desktop app draws it.
+    if std::env::var_os("AC_CHROME").is_some_and(|v| v == "1") {
+        nav = nav.with_custom_chrome();
+    }
     if let Some(mode) = std::env::var("AC_THEME").ok().filter(|m| !m.is_empty()) {
         assert!(nav.run("view.theme", json!({ "mode": mode })).is_some(), "AC_THEME: system|dark|light");
     }

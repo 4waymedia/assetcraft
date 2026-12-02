@@ -90,6 +90,8 @@ struct UiState {
     /// OS decorations off.
     custom_chrome: bool,
     chrome_icon: Option<egui::TextureHandle>,
+    /// The centred title as last drawn; `None` when the window was too narrow for it.
+    chrome_title: Option<String>,
     show_about: bool,
     /// The "FilmCraft isn't installed" info box (D-SF9).
     show_filmcraft_missing: bool,
@@ -112,6 +114,8 @@ struct UiState {
     #[cfg(test)]
     test_save_path: Option<PathBuf>,
     menu_rects: Vec<(String, egui::Rect)>,
+    /// The menu bar title whose menu was open last frame (drawn on its pad, design 3a).
+    menu_open: Option<String>,
     /// Files whose header facts were drawn this frame (queued probes for others are dropped).
     probe_wanted: std::collections::HashSet<PathBuf>,
     /// The Metadata panel's rows as last drawn (for tests and diagnostics).

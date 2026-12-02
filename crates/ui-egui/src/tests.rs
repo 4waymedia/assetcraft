@@ -818,7 +818,22 @@ fn the_apps_own_title_bar_moves_maximizes_and_closes_the_window_through_viewport
     // The menus live in the bar now, on its one row.
     let file = nav.state.menu_rects.iter().find(|(t, _)| t == "File").map(|(_, r)| *r).expect("a File menu");
     assert!(file.top() < crate::chrome::HEIGHT && file.bottom() <= crate::chrome::HEIGHT + 1.0, "{file:?}");
-    assert_eq!(crate::chrome::caption_for_tests(&nav), format!("AssetCraft · {}", nav.session().location().label()));
+    // Design 3a phase 1: File is the first word after the icon (nothing but the icon before it),
+    // and the folder is the centred, dimmed title.
+    let first = nav.state.menu_rects.iter().map(|(_, r)| r.left()).fold(f32::INFINITY, f32::min);
+    assert_eq!(first, file.left(), "File leads the menus");
+    let icon_end = if cfg!(target_os = "macos") { 72.0 + 16.0 } else { 8.0 + 16.0 };
+    assert!((file.left() - (icon_end + 8.0)).abs() < 0.5, "8 px after the icon, then File: {file:?}");
+    let title = format!("{} — AssetCraft", nav.session().location().label());
+    assert_eq!(crate::chrome::caption_for_tests(&nav), (title.clone(), false));
+    assert_eq!(nav.state.chrome_title.as_deref(), Some(title.as_str()), "drawn at 1280 wide");
+    // Too narrow for the title to clear the menus: it's hidden, the menus stay.
+    let narrow = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(560.0, 800.0));
+    let input = egui::RawInput { screen_rect: Some(narrow), time: Some(0.05), ..egui::RawInput::default() };
+    let mut out = ctx.run_ui(input, |ui| nav.ui(ui));
+    out.textures_delta.clear();
+    assert!(nav.state.chrome_title.is_none(), "hidden when it can't clear the menus");
+    run(&mut nav, Vec::new(), 0.08);
     // A double-click on the empty part of the bar maximizes.
     let at = egui::pos2(700.0, 15.0);
     let click = |pressed| Event::PointerButton {
@@ -877,10 +892,14 @@ fn save_saves_the_storyboard_marks_the_title_and_asks_before_exit_with_unsaved_c
     nav.run("storyboard.new", json!({ "sample": true }));
     frame(&ctx, &mut nav);
     let name = nav.session().storyboard().unwrap().name.clone();
-    assert_eq!(crate::chrome::caption_for_tests(&nav), format!("AssetCraft · {name}"), "a new storyboard is clean");
+    assert_eq!(
+        crate::chrome::caption_for_tests(&nav),
+        (format!("{name} — AssetCraft"), false),
+        "a new storyboard is clean"
+    );
     nav.run("storyboard.place", json!({ "asset": "/home/paul/Pictures/a.png" }));
     frame(&ctx, &mut nav);
-    assert_eq!(crate::chrome::caption_for_tests(&nav), format!("AssetCraft · {name} •"), "edited: the dot");
+    assert_eq!(crate::chrome::caption_for_tests(&nav), (format!("{name} — AssetCraft"), true), "edited: ● Edited");
 
     // Save with no document goes through the picker (stubbed here), then writes the file.
     let path = dir.join("Cut.storyboard.json");
@@ -889,7 +908,7 @@ fn save_saves_the_storyboard_marks_the_title_and_asks_before_exit_with_unsaved_c
     assert_eq!(nav.session().document(), Some(path.as_path()));
     assert!(assetcraft_storyboard::Storyboard::from_json(&std::fs::read(&path).unwrap()).is_ok());
     frame(&ctx, &mut nav);
-    assert_eq!(crate::chrome::caption_for_tests(&nav), format!("AssetCraft · {name}"), "saved: no dot");
+    assert_eq!(crate::chrome::caption_for_tests(&nav), (format!("{name} — AssetCraft"), false), "saved: no mark");
     assert!(nav.message().is_some_and(|m| m.starts_with("Saved ")), "{:?}", nav.message());
 
     // Ctrl+S saves to the same file without the picker.

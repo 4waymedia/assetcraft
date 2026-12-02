@@ -696,15 +696,44 @@ fn entries_for(nav: &Navigator, spec: &'static CommandSpec) -> Vec<MenuEntry> {
 
 /// Draw the bar and run whatever was chosen.
 pub(crate) fn bar(nav: &mut Navigator, ui: &mut Ui) {
+    bar_styled(nav, ui, egui::MenuBar::new(), None);
+}
+
+/// [`bar`] with the menu bar's own style, and `open_pad` (fill, text) behind the title whose
+/// menu is open (the title bar's pads, design 3a; egui draws an open title like a closed one).
+pub(crate) fn bar_styled(
+    nav: &mut Navigator,
+    ui: &mut Ui,
+    menu_bar: egui::MenuBar,
+    open_pad: Option<(egui::Color32, egui::Color32)>,
+) {
     let menus = menus(nav);
     let mut chosen = None;
     let mut rects = Vec::new();
-    egui::MenuBar::new().ui(ui, |ui| {
+    let was_open = nav.state.menu_open.take();
+    let mut open = None;
+    menu_bar.ui(ui, |ui| {
         for menu in &menus {
-            let response = ui.menu_button(menu.title, |ui| draw(ui, &menu.entries, &mut chosen, &mut rects));
-            rects.push((menu.title.to_string(), response.response.rect));
+            let marked = open_pad.filter(|_| was_open.as_deref() == Some(menu.title));
+            let (response, popup) = ui
+                .scope(|ui| {
+                    let mut button = Button::new(menu.title);
+                    if let Some((fill, text)) = marked {
+                        ui.visuals_mut().selection.bg_fill = fill;
+                        ui.visuals_mut().selection.stroke.color = text;
+                        button = button.selected(true);
+                    }
+                    egui::containers::menu::MenuButton::from_button(button)
+                        .ui(ui, |ui| draw(ui, &menu.entries, &mut chosen, &mut rects))
+                })
+                .inner;
+            if popup.is_some() {
+                open = Some(menu.title.to_string());
+            }
+            rects.push((menu.title.to_string(), response.rect));
         }
     });
+    nav.state.menu_open = open;
     nav.state.menu_rects = rects;
     if let Some(action) = chosen {
         apply(nav, ui.ctx(), action);

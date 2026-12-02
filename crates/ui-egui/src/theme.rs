@@ -49,6 +49,73 @@ pub const BADGE_ERROR: Color32 = Color32::from_rgb(170, 40, 40);
 /// A note that something is off but still works (a theme that isn't loaded, drawn in its fallback).
 pub const WARN: Color32 = Color32::from_rgb(0xe0, 0xa0, 0x40);
 
+/// The top bar's colours (design 3a, `docs/design/top-bar-3a.md`): the window row, the
+/// workspace row under it, and what's drawn on them. Dark is the design's AssetCraft Dark; light
+/// mirrors it on the light theme's greys. The mode switch is the one blue on either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chrome {
+    /// The window row's fill (R1).
+    pub window: Color32,
+    /// The workspace row's fill (R2).
+    pub toolbar: Color32,
+    /// The rows' borders, and a menu's pad when hovered or open.
+    pub border: Color32,
+    /// The 1 × 18 px dividers between groups.
+    pub divider: Color32,
+    /// A segmented control's outline, and the grey "on" of a view switch (Strip | Shot map).
+    pub control: Color32,
+    /// The mode switch's "on" (Organizer | Storyboard), and nothing else.
+    pub accent: Color32,
+    /// Menu titles.
+    pub text: Color32,
+    /// The last crumb, the story's name.
+    pub strong: Color32,
+    /// The centred window title.
+    pub title: Color32,
+    /// Crumbs and other secondary words.
+    pub muted: Color32,
+    /// Separators and meta (preset · length).
+    pub meta: Color32,
+    /// The `● Edited` marker beside the title.
+    pub edited: Color32,
+}
+
+/// The top bar's colours for the current theme.
+pub fn chrome(visuals: &Visuals) -> Chrome {
+    let rgb = Color32::from_rgb;
+    if visuals.dark_mode {
+        Chrome {
+            window: rgb(0x1f, 0x1f, 0x1f),
+            toolbar: rgb(0x23, 0x23, 0x23),
+            border: rgb(0x2c, 0x2c, 0x2c),
+            divider: rgb(0x33, 0x33, 0x33),
+            control: rgb(0x3a, 0x3a, 0x3a),
+            accent: rgb(0x2f, 0x6f, 0xd6),
+            text: rgb(0xe6, 0xe6, 0xe6),
+            strong: rgb(0xf0, 0xf0, 0xf0),
+            title: rgb(0x8a, 0x8a, 0x8a),
+            muted: rgb(0xaa, 0xaa, 0xaa),
+            meta: rgb(0x7d, 0x7d, 0x7d),
+            edited: rgb(0x6f, 0xa3, 0xdc),
+        }
+    } else {
+        Chrome {
+            window: Color32::from_gray(0xe8),
+            toolbar: Color32::from_gray(0xee),
+            border: Color32::from_gray(0xcf),
+            divider: Color32::from_gray(0xc6),
+            control: Color32::from_gray(0xbc),
+            accent: rgb(0x2f, 0x6f, 0xd6),
+            text: Color32::from_gray(0x20),
+            strong: Color32::from_gray(0x10),
+            title: Color32::from_gray(0x6a),
+            muted: Color32::from_gray(0x50),
+            meta: Color32::from_gray(0x78),
+            edited: rgb(0x2a, 0x62, 0xb0),
+        }
+    }
+}
+
 /// The egui preference for a saved theme.
 pub fn preference(mode: ThemeMode) -> ThemePreference {
     match mode {
