@@ -265,6 +265,8 @@ pub(crate) struct SbUi {
     /// A title's area while one of its sliders is held (L5): the clip and the box shown live in
     /// the Viewer; committed as one undo step on release.
     pub(crate) area_drag: Option<(u32, assetcraft_storyboard::TextBox)>,
+    /// How far the Inspector's widest row ran past its panel last frame (0 when it fits).
+    pub(crate) inspector_overflow: f32,
     /// A clip's length mid-drag (SR1: a card's edge or the Inspector's Duration), committed as
     /// one `storyboard.resize` when the drag ends.
     pub(crate) resize_drag: Option<ResizeDrag>,

@@ -162,7 +162,7 @@ pub(crate) fn inspector_section(nav: &mut Navigator, ui: &mut Ui, clip: &Clip) {
         AreaUi { drag: nav.state.storyboard.area_drag.filter(|(c, _)| *c == id).map(|(_, b)| b), commit: None };
     egui::Grid::new(("sb-text-style", id)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
         ui.label("Theme");
-        egui::ComboBox::from_id_salt(("sb-theme", id)).selected_text(selected).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt(("sb-theme", id)).truncate().selected_text(selected).show_ui(ui, |ui| {
             for t in TextTheme::ALL {
                 let on = picked_user.is_none() && style.theme == t;
                 let row = ui.horizontal(|ui| {
@@ -211,7 +211,7 @@ pub(crate) fn inspector_section(nav: &mut Navigator, ui: &mut Ui, clip: &Clip) {
             .as_deref()
             .map_or_else(|| "Theme's own (none in this theme)".to_owned(), |n| format!("Theme's own: {n}"));
         let shown = style.design.map_or(pack_own.clone(), |d| d.name().to_owned());
-        egui::ComboBox::from_id_salt(("sb-design", id)).selected_text(shown).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt(("sb-design", id)).truncate().selected_text(shown).show_ui(ui, |ui| {
             if ui.selectable_label(style.design.is_none(), pack_own.as_str()).clicked() && style.design.is_some() {
                 style_edit = Some(json!({ "clip": id, "design": "theme" }));
             }
@@ -352,13 +352,16 @@ pub(crate) fn inspector_section(nav: &mut Navigator, ui: &mut Ui, clip: &Clip) {
         // Area rows below place it, so the row isn't shown (TF-5: greyed out, it confused).
         if kind == TextKind::Overlay && style.area.is_none() {
             ui.label("Position").on_hover_text("Where the overlay starts; the Area rows move it from there");
-            egui::ComboBox::from_id_salt(("sb-pos", id)).selected_text(style.position.name()).show_ui(ui, |ui| {
-                for p in TextPosition::ALL {
-                    if ui.selectable_label(style.position == p, p.name()).clicked() && style.position != p {
-                        style_edit = Some(json!({ "clip": id, "position": p.id() }));
+            egui::ComboBox::from_id_salt(("sb-pos", id)).truncate().selected_text(style.position.name()).show_ui(
+                ui,
+                |ui| {
+                    for p in TextPosition::ALL {
+                        if ui.selectable_label(style.position == p, p.name()).clicked() && style.position != p {
+                            style_edit = Some(json!({ "clip": id, "position": p.id() }));
+                        }
                     }
-                }
-            });
+                },
+            );
             ui.end_row();
         }
         let safe = nav.session.storyboard().map_or(TextBox::FILM_SAFE, |b| b.frame_spec().safe_area());
@@ -602,7 +605,7 @@ fn move_combo<T: Copy + PartialEq>(
         Some(v) => name(v).to_owned(),
         None => format!("{} · theme", name(theme)),
     };
-    egui::ComboBox::from_id_salt(salt).selected_text(shown).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(salt).truncate().selected_text(shown).show_ui(ui, |ui| {
         let follow = format!("Theme ({})", name(theme));
         if ui.selectable_label(own.is_none(), follow).on_hover_text("Follow the theme's move").clicked()
             && own.is_some()
@@ -636,7 +639,7 @@ fn duration_row(ui: &mut Ui, clip: &Clip, looks: &UserLooks) -> Option<serde_jso
             Some(0) => "Whole clip".to_owned(),
             Some(_) => "Set time".to_owned(),
         };
-        egui::ComboBox::from_id_salt(("sb-duration", clip.id.0)).selected_text(shown).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt(("sb-duration", clip.id.0)).truncate().selected_text(shown).show_ui(ui, |ui| {
             if ui.selectable_label(own.is_none(), format!("Theme ({})", label(theme))).clicked() && own.is_some() {
                 out = Some(json!("theme"));
             }

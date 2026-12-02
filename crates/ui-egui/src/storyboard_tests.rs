@@ -2583,9 +2583,18 @@ fn a_card_picks_a_built_in_banner_design() {
             egui::containers::panel::PanelState::load(&ctx, egui::Id::new("sb-inspector")).expect("the Inspector");
         let r = panel.outer_rect;
         assert!(r.width() <= crate::storyboard_view::INSPECTOR_W + 1.0 && r.right() <= 1361.0, "{design}: {r:?}");
+        // …and every row inside it fits (Paul, 2026-12-02: rows ran past both edges).
+        let over = nav.state.storyboard.inspector_overflow;
+        assert!(over < 0.5, "{design}: the widest row runs {over} px past the Inspector");
     }
     nav.run("storyboard.text.style", json!({ "clip": card, "design": "none" }));
     frame(&ctx, &mut nav, Vec::new(), t + 0.1);
+    // "Theme's own (none in this theme)", the longest pick, still fits.
+    nav.run("storyboard.text.style", json!({ "clip": card, "design": "theme" }));
+    frame(&ctx, &mut nav, Vec::new(), t + 0.12);
+    frame(&ctx, &mut nav, Vec::new(), t + 0.14);
+    let over = nav.state.storyboard.inspector_overflow;
+    assert!(over < 0.5, "theme's own: the widest row runs {over} px past the Inspector");
     let clip = nav.session().storyboard().unwrap().clip(assetcraft_storyboard::ClipId(card)).unwrap().clone();
     assert!(nav.session().clip_design(&clip).is_none());
 }

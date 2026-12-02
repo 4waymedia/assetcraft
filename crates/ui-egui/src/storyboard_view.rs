@@ -370,7 +370,11 @@ pub(crate) fn inspector(nav: &mut Navigator, ui: &mut Ui) {
     let Some(board) = nav.session.storyboard().cloned() else { return };
     let selected = nav.session.selected_clip().and_then(|id| board.clip(id).cloned());
     let focused = focused_file(nav);
-    egui::ScrollArea::vertical().show(ui, |ui| {
+    // Every row fits the panel (Paul, 2026-12-02: the Inspector was cut off on both sides): a
+    // dropdown took the width its selection needed, so a long one ("Theme's own (none in this
+    // theme)") pushed its row past the panel. The Inspector's dropdowns truncate (text_view.rs):
+    // a selection that doesn't fit ends in "…", its full words in the list when it opens.
+    let scroll = egui::ScrollArea::vertical().show(ui, |ui| {
         let (filled, fillable) = board.fill_progress();
         section(ui, "QUICK FILL");
         ui.horizontal(|ui| {
@@ -494,6 +498,8 @@ pub(crate) fn inspector(nav: &mut Navigator, ui: &mut Ui) {
         crate::motion_view::inspector_section(nav, ui, &board, &clip);
         crate::inset_view::inspector_section(nav, ui, &board, &clip);
     });
+    // How far the widest row runs past the panel (0 when everything fits; tests read it).
+    nav.state.storyboard.inspector_overflow = (scroll.content_size.x - scroll.inner_rect.width()).max(0.0);
 }
 
 /// The Organizer's focused item, when it is a file in the open folder's listing (no disk access:
