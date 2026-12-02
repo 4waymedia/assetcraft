@@ -273,3 +273,43 @@ fn the_named_filmcraft_version_is_the_one_built_against() {
     let needs = crate::fcproj_out::filmcraft_needs();
     assert!(needs.contains("0.20.1") && needs.contains(&filmcraft_format::SCHEMA_VERSION.to_string()), "{needs}");
 }
+
+/// TF-9: a Send replaces the project only while it holds what AssetCraft last sent; one saved
+/// in FilmCraft since (or one with no record) is kept and the next free number is written.
+#[test]
+fn a_project_changed_since_it_was_sent_is_kept() {
+    let dir = temp("tf9");
+    let mut s = saved(&dir);
+    let first = dir.join("blossom.fcproj");
+    let sent = dir.join("blossom.fcproj.sent");
+    run(&mut s, "storyboard.writeFcproj", json!({}));
+    assert!(first.is_file() && sent.is_file());
+    let again = run(&mut s, "storyboard.writeFcproj", json!({}));
+    assert_eq!(again["path"], json!(first.to_string_lossy()), "unchanged: replaced in place");
+    assert!(again.get("kept").is_none());
+
+    // "Saved in FilmCraft": the bytes change.
+    let mut edited = std::fs::read(&first).unwrap();
+    edited.extend_from_slice(b"\n");
+    std::fs::write(&first, &edited).unwrap();
+    let dry = run(&mut s, "storyboard.writeFcproj", json!({ "dryRun": true }));
+    let second = dir.join("blossom 2.fcproj");
+    assert_eq!(
+        (dry["path"].clone(), dry["kept"].clone()),
+        (json!(second.to_string_lossy()), json!(first.to_string_lossy()))
+    );
+    let kept = run(&mut s, "storyboard.writeFcproj", json!({}));
+    assert_eq!(kept["path"], json!(second.to_string_lossy()));
+    assert!(kept["message"].as_str().unwrap().contains("kept blossom.fcproj"), "{kept}");
+    assert_eq!(std::fs::read(&first).unwrap(), edited, "the edited project is untouched");
+    assert!(dir.join("blossom 2.fcproj.sent").is_file());
+    let third = run(&mut s, "storyboard.writeFcproj", json!({}));
+    assert_eq!(third["path"], json!(second.to_string_lossy()), "the numbered one is ours: replaced");
+
+    // A project from before TF-9 (no record) is kept too.
+    std::fs::remove_file(dir.join("blossom 2.fcproj.sent")).unwrap();
+    std::fs::remove_file(&sent).unwrap();
+    let old = run(&mut s, "storyboard.writeFcproj", json!({}));
+    assert_eq!(old["path"], json!(dir.join("blossom 3.fcproj").to_string_lossy()), "{old}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

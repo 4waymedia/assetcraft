@@ -90,6 +90,9 @@ Video…:
    graphic clip). The answer is `{stage: "rendering"}`, and the app sends again by itself when
    `storyboard.exportStatus` says done; a cancelled or failed render drops the send.
 3. `storyboard.writeFcproj` writes `<name>.fcproj` beside the storyboard (`stage: "written"`).
+   TF-9 (2026-12-01): it records what it wrote in `<name>.fcproj.sent` (FNV-1a 64 and size); a
+   project that no longer matches (saved in FilmCraft), or has no record, is kept, and
+   `<name> 2.fcproj` (next free number) is written instead; the answer's `kept` names it.
 4. `file.openIn {app: "filmcraft"}` opens it (`stage: "opened"`). The message names the FilmCraft
    that reads it (`fcproj_out::FILMCRAFT_VERSION`, kept equal to the `filmcraft-*` tag in
    `Cargo.toml` by a test, and `filmcraft_format::SCHEMA_VERSION`): FilmCraft 0.20.1 or newer,

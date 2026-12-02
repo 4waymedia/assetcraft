@@ -35,7 +35,7 @@ use filmcraft_project::graphic::{ensure_layer_uids, new_shape_layer, new_text_la
 use filmcraft_project::{EffectInstance, ItemKind, Label, Marker, MarkerId, MarkerKind, Param, ParamValue, TrackKind};
 use filmcraft_time::{FrameRate, Tick, TimeRange};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The FilmCraft release whose project crates write the `.fcproj` (the `tag` of the
@@ -289,6 +289,70 @@ fn picture_size(s: &Session, file: &std::path::Path) -> Option<(u32, u32)> {
     Some(reader.size()).filter(|(w, h)| *w > 0 && *h > 0)
 }
 
+/// What AssetCraft last sent to a `.fcproj` (TF-9): `fnv1a64:<hex> <bytes>`, kept beside it as
+/// `<name>.fcproj.sent`. A file that no longer matches was changed outside AssetCraft (saved
+/// in FilmCraft), so a later Send keeps it and writes `<name> 2.fcproj` instead.
+fn sent_path(project: &Path) -> PathBuf {
+    let mut name = project.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".sent");
+    project.with_file_name(name)
+}
+
+/// The stamp of `bytes` as the `.sent` file records it.
+fn stamp_of(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("fnv1a64:{h:016x} {}", bytes.len())
+}
+
+/// The stamp of the file at `path`, read in pieces (a project can be large); `None` when it
+/// can't be read.
+fn stamp_of_file(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let (mut h, mut len, mut buf): (u64, u64, Vec<u8>) = (0xcbf2_9ce4_8422_2325, 0, vec![0; 64 * 1024]);
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        for b in buf.get(..n)? {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        len += n as u64;
+    }
+    Some(format!("fnv1a64:{h:016x} {len}"))
+}
+
+/// `true` when `project` holds exactly what AssetCraft last sent there. No `.sent` record (a
+/// project from before TF-9, or one AssetCraft never wrote) counts as changed: keep it.
+fn unchanged_since_sent(project: &Path) -> bool {
+    let mut recorded = String::new();
+    let read = std::fs::File::open(sent_path(project))
+        .and_then(|f| std::io::Read::read_to_string(&mut std::io::Read::take(f, 256), &mut recorded));
+    read.is_ok() && stamp_of_file(project).is_some_and(|now| now == recorded.trim())
+}
+
+/// Where a Send writes: `wanted` itself when it's free or holds what AssetCraft last sent;
+/// otherwise the first free `<name> 2.fcproj`, `<name> 3.fcproj`… beside it, and the kept
+/// file. Gives up (an error) after 999.
+fn free_or_unchanged(wanted: PathBuf) -> Result<(PathBuf, Option<PathBuf>), CmdError> {
+    if !wanted.exists() || unchanged_since_sent(&wanted) {
+        return Ok((wanted, None));
+    }
+    let stem = wanted.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    for n in 2..=999 {
+        let next = wanted.with_file_name(format!("{stem} {n}.fcproj"));
+        if !next.exists() || unchanged_since_sent(&next) {
+            return Ok((next, Some(wanted)));
+        }
+    }
+    Err(CmdError::Unavailable(format!("{} and 998 numbered copies are all taken", wanted.display())))
+}
+
 /// `<folder>/<name>.fcproj` beside the saved storyboard.
 fn default_path(s: &Session) -> Result<PathBuf, CmdError> {
     let document = s
@@ -444,6 +508,8 @@ pub(crate) fn sb_write_fcproj(s: &mut Session, p: &Value) -> CmdResult {
         Some(_) => return Err(CmdError::BadParams("`path` is too long".into())),
         None => default_path(s)?,
     };
+    // TF-9: beside the storyboard, never replace a project changed since AssetCraft sent it.
+    let (path, kept) = if given.is_some() { (path, None) } else { free_or_unchanged(path)? };
     if s.boards.board.as_ref().is_none_or(|b| b.clips.is_empty()) {
         return Err(CmdError::Unavailable("the storyboard has no clips".into()));
     }
@@ -460,6 +526,9 @@ pub(crate) fn sb_write_fcproj(s: &mut Session, p: &Value) -> CmdResult {
     if flag("dryRun") {
         let mut out = summary;
         out["dryRun"] = json!(true);
+        if let Some(kept) = &kept {
+            out["kept"] = json!(kept.to_string_lossy());
+        }
         return Ok(out);
     }
     if !titles.problems.is_empty() {
@@ -485,17 +554,38 @@ pub(crate) fn sb_write_fcproj(s: &mut Session, p: &Value) -> CmdResult {
         Ok(plan.bytes.len() as u64)
     })
     .map_err(CmdError::Unavailable)?;
+    // The record is written after the project; if it fails, the next Send keeps this project
+    // and writes a numbered one: safe, so it's a note, not an error.
+    let stamp = stamp_of(&plan.bytes);
+    let recorded = write_atomic(&sent_path(&plan.path), |out| {
+        out.write_all(stamp.as_bytes()).map_err(|e| assetcraft_video::VideoError::Encode(e.to_string()))?;
+        Ok(stamp.len() as u64)
+    });
     let mut out = summary;
+    if let Err(e) = recorded
+        && let Some(notes) = out["notes"].as_array_mut()
+    {
+        notes.push(json!(format!("couldn't record what was sent ({e})")));
+    }
     out["written"] = json!(true);
     out["bytes"] = json!(bytes);
     out["filmcraftVersion"] = json!(FILMCRAFT_VERSION);
     out["schema"] = json!(filmcraft_format::SCHEMA_VERSION);
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     out["message"] = json!(format!(
         "Wrote {} for FilmCraft: {} title(s) you can edit there, {} as their render",
-        plan.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        name(&plan.path),
         plan.graphics.len(),
         plan.rendered.len()
     ));
+    if let Some(kept) = &kept {
+        out["kept"] = json!(kept.to_string_lossy());
+        out["message"] = json!(format!(
+            "{} (kept {}: it changed since it was sent, likely saved in FilmCraft)",
+            out["message"].as_str().unwrap_or_default(),
+            name(kept)
+        ));
+    }
     Ok(out)
 }
 
