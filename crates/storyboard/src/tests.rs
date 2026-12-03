@@ -2110,3 +2110,69 @@ fn an_area_slides_across_between_the_safe_areas_sides() {
     assert!(!serde_json::to_string(&b).unwrap().contains("\"x\""));
     assert!(serde_json::to_string(&slid).unwrap().contains("\"x\":400"));
 }
+
+/// TF-11: the opening and close take their room on the song's beats, leaving every other cut
+/// where it was (the clip across the beat is trimmed to it; one left under half a beat goes).
+#[test]
+fn free_head_and_tail_make_room_on_the_beats() {
+    let b = bpm(BPM);
+    let beat = b.beat().0;
+    let phase = beat * 3 / 5;
+    let board = |lengths: &[u32]| {
+        let mut board = Storyboard::new("room");
+        board.track = Some(Track {
+            id: AssetId("song.mp3".into()),
+            name: "song".into(),
+            bpm: b,
+            duration: Ticks(phase + beat * 40),
+            beat_grid: (0..40).map(|i| Ticks(phase + i * beat)).collect(),
+            downbeats: Vec::new(),
+            hits: Vec::new(),
+            volume: Vec::new(),
+            song_sections: Vec::new(),
+            edit: None,
+            credit: None,
+            level_db: 0,
+            title_db: crate::model::TITLE_DB_DEFAULT,
+        });
+        let mut at = 0;
+        for (i, beats) in lengths.iter().enumerate() {
+            // The first clip runs to the first beat, the rest are whole beats: every cut on a beat.
+            let d = if i == 0 { phase + beat * u64::from(*beats) } else { beat * u64::from(*beats) };
+            board.scenes.push(Scene::new(SceneId(i as u32 + 1), None));
+            board.clips.push(Clip::new(ClipId(i as u32 + 1), SceneId(i as u32 + 1), ShotType::Ms, Ticks(d)));
+            at += d;
+        }
+        let _ = at;
+        board
+    };
+    let on_beats = |bd: &Storyboard, shift: u64| {
+        let grid = &bd.track.as_ref().unwrap().beat_grid;
+        bd.starts().iter().skip(1).all(|t| grid.contains(&Ticks(t.0 + shift)))
+    };
+    // The close: 5 beats from the end; the last clip (8 beats) is cut on the beat 5 before the end.
+    let mut bd = board(&[4, 8, 6, 6, 8, 8]);
+    let end = bd.total();
+    let room = bd.free_tail(Ticks(beat * 5), end).unwrap();
+    assert_eq!(room, Ticks(beat * 5));
+    assert_eq!(bd.clips.len(), 6);
+    assert_eq!(bd.clips[5].duration, Ticks(beat * 3), "the clip across the beat ends on it");
+    assert!(on_beats(&bd, 0));
+    // A clip that would be left under half a beat goes, and the cut before it is used.
+    let mut bd = board(&[4, 8, 6, 6, 8, 8]);
+    let room = bd.free_tail(Ticks(beat * 8), end).unwrap();
+    assert_eq!((bd.clips.len(), room), (5, Ticks(beat * 8)));
+    // The opening: 3 beats from the start; the first beat at or after it, the clip across it
+    // starts there.
+    let mut bd = board(&[4, 8, 6, 6, 8, 8]);
+    let room = bd.free_head(Ticks(beat * 3)).unwrap();
+    assert_eq!(room, Ticks(phase + beat * 3));
+    assert_eq!(bd.clips[0].duration, Ticks(beat), "the first clip starts on the beat");
+    assert!(on_beats(&bd, room.0), "every cut where it was");
+    assert_eq!(bd.total(), Ticks(end.0 - room.0));
+    // Too long to make room for: nothing changes.
+    let mut bd = board(&[4, 8]);
+    let before = bd.clone();
+    assert!(bd.free_tail(Ticks(beat * 50), end).is_none());
+    assert_eq!(bd, before);
+}

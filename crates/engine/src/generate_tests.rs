@@ -274,3 +274,48 @@ fn a_title_theme_sets_every_title_of_a_new_storyboard() {
     let r = run(&mut s, "storyboard.new", json!({ "sample": true, "titleTheme": null }));
     assert_eq!(r["titlesThemed"], 0);
 }
+
+/// TF-11 (Paul, 2026-12-03, bad-times · Energetic with credits): a new storyboard is the opening,
+/// the cuts as generated on the song's beats, and the close. Making room for the credits used to
+/// re-cut every clip to whole beats from 0:00, which this song's first beat (0.3 s) put 0.2 s
+/// off every beat. Now no cut moves: every cut, the one into the credits too, is on a beat, the
+/// credits keep at least their length and the Cut ends with the song.
+#[test]
+fn the_credits_close_the_cut_without_moving_a_cut_off_its_beat() {
+    let phase = 3 * SR / 10; // the first beat at 0.3 s
+    let mut cue: Value = serde_json::from_str(&cue_json()).unwrap();
+    cue["beats"] = json!((0..127).map(|i| phase + i * SR / 2).collect::<Vec<_>>());
+    cue["downbeats"] = json!((0..31).map(|i| phase + i * BAR).collect::<Vec<_>>());
+    // The sections and the drop move with the beats (they start on downbeats).
+    for sec in cue["sections"].as_array_mut().unwrap() {
+        for k in ["start", "end"] {
+            let v = sec[k].as_u64().unwrap();
+            if v > 0 && v < 32 * BAR {
+                sec[k] = json!(v + phase);
+            }
+        }
+    }
+    cue["hits"][0]["frame"] = json!(4 * BAR + phase);
+    let fs = FakeFs::new()
+        .known(KnownFolder::Home, "/home/paul")
+        .known(KnownFolder::Pictures, "/music")
+        .file_with("/music/song.cuemap.json", cue.to_string().into_bytes())
+        .file("/music/song.mp3", 1000);
+    let mut s = Session::new(Arc::new(fs), Arc::new(RecordingLauncher::default()), Prefs::default());
+    for pacing in ["energetic", "trailer", "calm"] {
+        run(
+            &mut s,
+            "storyboard.generate",
+            json!({ "cueMap": "/music/song.cuemap.json", "pacing": pacing, "credits": true }),
+        );
+        let board = s.storyboard().unwrap().clone();
+        let track = board.track.clone().unwrap();
+        assert_eq!(board.total(), track.duration, "{pacing}: the Cut ends with the song");
+        let off: Vec<f64> =
+            board.starts().iter().skip(1).filter(|t| !track.beat_grid.contains(t)).map(|t| t.as_secs_f64()).collect();
+        assert!(off.is_empty(), "{pacing}: every cut on a beat, got {off:?}");
+        let credits = board.clips.last().unwrap();
+        assert!(credits.description.contains("Made with AssetCraft"), "{pacing}: the credits close it");
+        assert!(credits.duration >= s.credits_template().total(), "{pacing}: the credits keep their length");
+    }
+}

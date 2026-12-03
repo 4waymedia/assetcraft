@@ -194,14 +194,83 @@ pub(crate) fn sb_generate(s: &mut Session, p: &Value) -> CmdResult {
         shape,
     };
     let (mut board, report) = generate(&cue, &opts).map_err(|e| CmdError::Unavailable(e.to_string()))?;
+    // The board's shape (TF-11; Paul, 2026-12-03): the opening, the cuts as generated on the
+    // song's beats, the close. The intro takes the slot up to the first cut at or after its own
+    // length (its video holds its last frame for the rest); the outro and the credits take the
+    // slot from the last cut that leaves them their lengths to the song's end. No re-cut, so no
+    // cut moves off its beat.
+    let (mut intro, outro) = (intro, outro);
+    let wants_credits = p.get("credits").and_then(Value::as_bool).unwrap_or(false);
+    let credits_len = if wants_credits { s.credits_template().total() } else { assetcraft_storyboard::Ticks::ZERO };
+    let mut squeezed = false;
+    // The song plays from 0:00 under the intro, so once it's out of the clips the rest of the
+    // song runs that much earlier in them.
+    let mut head = 0u64;
+    if let Some(b) = intro.as_mut() {
+        match board.free_head(b.duration) {
+            Some(room) => {
+                b.duration = room;
+                head = room.0;
+            }
+            None => squeezed = true,
+        }
+    }
+    let close = outro.as_ref().map_or(0, |b| b.duration.0).saturating_add(credits_len.0);
+    let mut spare = 0u64;
+    if !squeezed && close > 0 {
+        // An end title card belongs to the close: it goes just before the outro and credits, its
+        // own length kept, starting on the freed cut.
+        let mut end_cards = Vec::new();
+        while board.clips.len() > 1
+            && board.clips.last().is_some_and(|c| c.shot_type == assetcraft_storyboard::ShotType::Ttl)
+        {
+            end_cards.extend(board.clips.pop());
+        }
+        end_cards.reverse();
+        let cards = end_cards.iter().map(|c| c.duration.0).fold(0u64, u64::saturating_add);
+        let song = board.track.as_ref().map_or(0, |t| t.duration.0).saturating_sub(head);
+        let song_end = assetcraft_storyboard::Ticks(song.max(board.total().0));
+        match board.free_tail(assetcraft_storyboard::Ticks(close.saturating_add(cards)), song_end) {
+            Some(room) => spare = room.0.saturating_sub(close.saturating_add(cards)),
+            None => squeezed = true,
+        }
+        // The cut out of the end card goes on a beat too: the next one when the spare reaches it,
+        // else the one before (the credits take what the card gives up).
+        if !squeezed
+            && !end_cards.is_empty()
+            && let Some(track) = board.track.as_ref()
+        {
+            let card_start =
+                board.total().0.saturating_add(cards).saturating_sub(end_cards.last().map_or(0, |c| c.duration.0));
+            let end = board.total().0.saturating_add(cards);
+            let half = track.bpm.beat().0 / 2;
+            let next = track.beat_grid.iter().map(|g| g.0).find(|g| *g >= end).filter(|g| g - end <= spare);
+            let before = track.beat_grid.iter().rev().map(|g| g.0).find(|g| *g <= end && *g >= card_start + half);
+            if let Some(last) = end_cards.last_mut() {
+                if let Some(next) = next {
+                    last.duration = assetcraft_storyboard::Ticks(last.duration.0 + (next - end));
+                    spare -= next - end;
+                } else if let Some(before) = before {
+                    last.duration = assetcraft_storyboard::Ticks(last.duration.0 - (end - before));
+                    spare += end - before;
+                }
+            }
+        }
+        board.clips.extend(end_cards);
+    }
     // The intro and outro (TP5d) first, so the credits follow the outro.
     let bookends = board.add_bookends(intro, outro);
     let credits = crate::template_cmd::append_credits_if(s, p, &mut board, title_theme);
-    if (credits > 0 || !bookends.is_empty())
+    // The close runs to the song's end: its last clip takes what the last cut left over.
+    if let Some(last) = board.clips.last_mut() {
+        last.duration = assetcraft_storyboard::Ticks(last.duration.0.saturating_add(spare));
+    }
+    if squeezed
+        && (credits > 0 || !bookends.is_empty())
         && let Some(track) = board.track.clone()
     {
-        // The generated clips make room for the credits card and the intro and outro (their own
-        // lengths kept), so the Cut still ends with the song.
+        // A Cut too short to give the opening or close its slot: the clips make room by a re-cut
+        // (their own lengths kept for the intro and outro), so the Cut still ends with the song.
         let fit = assetcraft_storyboard::recut(
             &board,
             track.bpm,

@@ -362,6 +362,88 @@ impl Storyboard {
         added
     }
 
+    /// Room for the close at the end (TF-11; Paul, 2026-12-03: "the last card should always be the
+    /// credits/close … all the clips and edits go between"): the board ends on the last beat of
+    /// its song that leaves at least `len` before the song's end (`song_end`); clips after that
+    /// beat go and the one across it ends there. Every other cut stays where it was (on the
+    /// song's beats, as generated), unlike a re-cut. A clip that would be left under half a beat
+    /// goes too. Without a beat grid, the last cut that leaves `len` is used. Returns the room
+    /// made (from that beat to `song_end`); `None`, changing nothing, when it can't be made.
+    pub fn free_tail(&mut self, len: Ticks, song_end: Ticks) -> Option<Ticks> {
+        let limit = song_end.0.checked_sub(len.0)?;
+        let starts = self.starts();
+        let (grid, half) = self.grid();
+        let mut at = grid
+            .iter()
+            .rev()
+            .map(|g| g.0)
+            .find(|g| *g <= limit && *g > 0)
+            .or_else(|| (1..starts.len()).rev().map(|i| starts[i].0).find(|s| *s <= limit))?;
+        // The clip across `at`; one that would be left too short goes, the cut before it used.
+        let mut keep = starts.iter().rposition(|s| s.0 < at)?;
+        if at - starts[keep].0 < half {
+            if keep == 0 {
+                return None;
+            }
+            at = starts[keep].0;
+            keep -= 1;
+        }
+        let fade = self.clips.last().map(|c| c.transition_out);
+        self.clips.truncate(keep + 1);
+        let last = self.clips.last_mut()?;
+        last.duration = Ticks(at - starts[keep].0);
+        if let Some(fade) = fade {
+            last.transition_out = fade;
+        }
+        self.drop_empty_scenes();
+        Some(Ticks(song_end.0.saturating_sub(at)))
+    }
+
+    /// Room for the opening at the start, like [`free_tail`](Self::free_tail): the board starts
+    /// on the first beat at or after `len`; clips before it go and the one across it starts
+    /// there. Returns the room made (from 0:00 to that beat).
+    pub fn free_head(&mut self, len: Ticks) -> Option<Ticks> {
+        let starts = self.starts();
+        let total = self.total().0;
+        let (grid, half) = self.grid();
+        let mut at = grid
+            .iter()
+            .map(|g| g.0)
+            .find(|g| *g >= len.0 && *g < total)
+            .or_else(|| (1..starts.len()).map(|i| starts[i].0).find(|s| *s >= len.0))?;
+        // The clip across `at` (it starts before it and ends after it).
+        let mut from = starts.iter().rposition(|s| s.0 <= at)?;
+        let end = starts.get(from + 1).map_or(total, |s| s.0);
+        if starts[from].0 < at && end.saturating_sub(at) < half {
+            from += 1;
+            at = end;
+        }
+        if from >= self.clips.len() {
+            return None;
+        }
+        let fade = self.clips.first().map(|c| c.transition_in);
+        let cut = at.saturating_sub(starts[from].0);
+        self.clips.drain(..from);
+        let first = self.clips.first_mut()?;
+        first.duration = Ticks(first.duration.0.saturating_sub(cut));
+        if let Some(fade) = fade {
+            first.transition_in = fade;
+        }
+        self.drop_empty_scenes();
+        Some(Ticks(at))
+    }
+
+    /// The track's beats and half a beat (both empty / zero without a track).
+    fn grid(&self) -> (Vec<Ticks>, u64) {
+        self.track.as_ref().map_or((Vec::new(), 0), |t| (t.beat_grid.clone(), t.bpm.beat().0 / 2))
+    }
+
+    /// Scenes left without a clip go.
+    fn drop_empty_scenes(&mut self) {
+        let used: Vec<SceneId> = self.clips.iter().map(|c| c.scene_id).collect();
+        self.scenes.retain(|s| used.contains(&s.id));
+    }
+
     /// Append `credits` (a template, usually [`credits`] or the user's own) as the last scene(s)
     /// of this board: scenes and clips renumbered after the board's own, placeholders in the
     /// words filled (`{title}`, `{music}`; a line left empty is dropped), the last clip fading
