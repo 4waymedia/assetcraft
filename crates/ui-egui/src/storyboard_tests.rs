@@ -79,7 +79,7 @@ fn clicking_a_tile_selects_it_and_ctrl_z_undoes_a_placement() {
     nav.run("storyboard.view", json!({ "view": "map" }));
     frame(&ctx, &mut nav, Vec::new(), 0.0);
     // Tile 1 sits at the top-left of the Shot map: click the middle of where it is drawn.
-    let first = Pos2::new(60.0, 92.0);
+    let first = nav.state.storyboard.map_first_tile.expect("the map drew tile 1").center();
     let button = |pressed| Event::PointerButton {
         pos: first,
         button: PointerButton::Primary,
@@ -324,8 +324,9 @@ fn clicking_a_title_cards_kind_chip_switches_it_and_back() {
     frame(&ctx, &mut nav, Vec::new(), t);
     let kind = |nav: &Navigator| nav.session().storyboard().and_then(|b| b.clip(ClipId(1))).and_then(|c| c.text_kind());
     assert_eq!(kind(&nav), Some(TextKind::Card));
-    // Tile 1 is centred near (60, 92) and is 112 × 76: its chip sits in the top-right corner.
-    let chip = Pos2::new(60.0 + 56.0 - 30.0, 92.0 - 38.0 + 11.0);
+    // Tile 1 is 112 × 76: its chip sits in the top-right corner.
+    let tile = nav.state.storyboard.map_first_tile.expect("the map drew tile 1");
+    let chip = Pos2::new(tile.right() - 30.0, tile.top() + 11.0);
     click(&ctx, &mut nav, chip, &mut t);
     assert_eq!(kind(&nav), Some(TextKind::Overlay), "the chip switched clip #01 to an overlay");
     assert_eq!(nav.session().selected_clip(), Some(ClipId(1)));

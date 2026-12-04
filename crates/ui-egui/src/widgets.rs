@@ -139,6 +139,60 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y, m, d)
 }
 
+/// A segmented control (design 3a, `docs/design/top-bar-3a.md`): the options side by side in
+/// one outlined group, the chosen one filled with `on` — blue for the mode switch only, grey for
+/// every other group — a hover pad on the others. Painted here (a label, a fill, a click area)
+/// so the group's look is the design's on both themes. Returns the index of an option clicked
+/// that wasn't already chosen.
+pub(crate) fn segmented(ui: &mut Ui, options: &[(&str, bool, &str)], on: Color32) -> Option<usize> {
+    let c = crate::theme::chrome(ui.visuals());
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let pad = vec2(8.0, 3.0);
+    let galleys: Vec<_> = options
+        .iter()
+        .map(|(label, chosen, _)| {
+            let color = if *chosen && on == c.accent { Color32::WHITE } else { c.text };
+            ui.painter().layout_no_wrap((*label).to_owned(), font.clone(), color)
+        })
+        .collect();
+    let height = galleys.iter().map(|g| g.size().y).fold(0.0, f32::max) + 2.0 * pad.y;
+    let width: f32 = galleys.iter().map(|g| g.size().x + 2.0 * pad.x).sum();
+    let (group, _) = ui.allocate_exact_size(vec2(width + 2.0, height + 2.0), Sense::hover());
+    // Whole pixels: a fill edge on half a pixel rasterises unevenly.
+    let group = egui::emath::GuiRounding::round_to_pixels(group, ui.pixels_per_point());
+    let painter = ui.painter_at(group);
+    let mut clicked = None;
+    let mut x = group.left() + 1.0;
+    for (i, ((_, chosen, tip), galley)) in options.iter().zip(galleys).enumerate() {
+        let w = galley.size().x + 2.0 * pad.x;
+        let cell = Rect::from_min_size(pos2(x, group.top() + 1.0), vec2(w, height));
+        x += w;
+        let mut response = ui.interact(cell, ui.id().with(("segment", *tip, i)), Sense::click());
+        if !tip.is_empty() {
+            response = response.on_hover_text(*tip);
+        }
+        if *chosen {
+            painter.rect_filled(cell, 0, on);
+        } else if response.hovered() {
+            painter.rect_filled(cell, 0, c.border);
+        }
+        let at = cell.center() - galley.size() / 2.0;
+        painter.galley(at, galley, c.text);
+        if response.clicked() && !*chosen {
+            clicked = Some(i);
+        }
+    }
+    painter.rect_stroke(group.shrink(0.5), 3, Stroke::new(1.0, c.control), egui::StrokeKind::Middle);
+    clicked
+}
+
+/// A 1 × 18 px divider between groups on the workspace row (design 3a).
+pub(crate) fn divider(ui: &mut Ui) {
+    let color = crate::theme::chrome(ui.visuals()).divider;
+    let (rect, _) = ui.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0, color);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

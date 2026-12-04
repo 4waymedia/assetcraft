@@ -35,6 +35,7 @@ pub mod theme;
 mod thumbnails;
 mod timebar;
 mod widgets;
+mod workspace;
 
 pub use dock::{Panel, default_layout};
 pub use menu::{Menu, MenuAction, MenuEntry, NOT_IN_MENUS};
@@ -361,7 +362,12 @@ impl Navigator {
         } else {
             egui::Panel::top("assetcraft-menubar").show(ui, |ui| menu::bar(self, ui));
         }
-        egui::Panel::top("assetcraft-modebar").show(ui, |ui| storyboard_view::mode_bar(self, ui));
+        // Design 3a phase 2: one workspace row — the mode switch, then the mode's own controls.
+        let frame = workspace::frame(ui);
+        egui::Panel::top("assetcraft-workspace")
+            .exact_size(workspace::HEIGHT)
+            .frame(frame)
+            .show(ui, |ui| workspace::show(self, ui));
         if storyboard {
             egui::Panel::bottom("assetcraft-status").show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -373,7 +379,7 @@ impl Navigator {
                 storyboard_view::show(self, ui);
             });
         } else {
-            egui::Panel::top("assetcraft-pathbar").show(ui, |ui| pathbar::show(self, ui));
+            egui::Panel::top("assetcraft-pathbar").show(ui, |ui| pathbar::field_row(self, ui));
             egui::Panel::bottom("assetcraft-status").show(ui, |ui| self.status_bar(ui));
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(ui.visuals().panel_fill)).show(ui, |ui| {
                 dock::show(self, ui);

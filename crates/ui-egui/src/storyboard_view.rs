@@ -8,7 +8,7 @@
 
 use crate::Navigator;
 use crate::thumbnails::Cell;
-use assetcraft_engine::{BoardView, Mode};
+use assetcraft_engine::BoardView;
 use assetcraft_storyboard::{Clip, ClipId, ShotType, Storyboard, Ticks};
 use assetcraft_thumbs::ThumbKey;
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
@@ -43,26 +43,20 @@ pub(crate) fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-/// The mode bar, shown in both modes: Organizer | Storyboard, then the storyboard's own controls.
-pub(crate) fn mode_bar(nav: &mut Navigator, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let mode = nav.session.mode();
-        for (m, label) in [(Mode::Organizer, "Organizer"), (Mode::Storyboard, "Storyboard")] {
-            let on = mode == m;
-            let text = if on { RichText::new(label).color(Color32::WHITE) } else { RichText::new(label) };
-            let button = egui::Button::new(text).fill(if on { ACCENT } else { ui.visuals().widgets.inactive.bg_fill });
-            if ui.add(button).clicked() && !on {
-                nav.run("app.mode", json!({ "mode": m.as_str() }));
-            }
-        }
-        ui.spacing_mut().item_spacing.x = 12.0;
-        if mode != Mode::Storyboard {
-            return;
-        }
-        ui.add_space(12.0);
-        let starting = nav.session.storyboard().is_none() || nav.state.storyboard.start.open;
-        let new = egui::Button::new("+ New").selected(starting);
+/// Storyboard's part of the workspace row (design 3a phase 2): the story's name once, its style
+/// and length as meta, the song and its pacing / length, Undo / Redo and the transport (Paul,
+/// 2026-12-03: they stay on this row), then at the right the views in a grey segmented control
+/// and "+ New story".
+pub(crate) fn storyboard_bar(nav: &mut Navigator, ui: &mut Ui) {
+    let c = crate::theme::chrome(ui.visuals());
+    let starting = nav.session.storyboard().is_none() || nav.state.storyboard.start.open;
+    // The right end first ("+ New story", the views), so it always has its room; the rest takes
+    // what's left, clipped at its edge rather than drawn over it.
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // Grey when the Start screen is open: the mode switch is the bar's only blue.
+        ui.visuals_mut().selection.bg_fill = c.control;
+        ui.visuals_mut().selection.stroke.color = c.text;
+        let new = egui::Button::new("+ New story").selected(starting);
         if ui.add(new).on_hover_text("Start a storyboard: style, preset, music").clicked() && !starting {
             nav.state.storyboard.start.open = true;
             nav.state.storyboard.start.library_refresh();
@@ -70,65 +64,69 @@ pub(crate) fn mode_bar(nav: &mut Navigator, ui: &mut Ui) {
         if starting {
             return;
         }
-        let Some(board) = nav.session.storyboard() else { return };
-        let name = board.name.clone();
-        let format = match (&board.format, &board.preset) {
-            (Some(f), Some(p)) => format!("{f} › {p}"),
-            (Some(f), None) => f.clone(),
-            _ => "No preset".into(),
-        };
-        let track = board.track.as_ref().map(|t| (t.bpm.get(), t.duration));
-        let total = board.total();
-        let tname = track_name(board);
-        ui.label(RichText::new(name).strong());
-        ui.weak(format);
-        // View switcher, as a segmented control like Organizer | Storyboard.
-        ui.spacing_mut().item_spacing.x = 0.0;
+        crate::widgets::divider(ui);
+        // The views: a grey segmented control (the mode switch is the bar's only blue).
         let view = nav.session.board_view();
         let views = [
             (BoardView::Strip, "Strip", "Viewer, assets and the timeline"),
             (BoardView::Map, "Shot map", "Every clip as a tile"),
             (BoardView::Fill, "Quick fill", "Click assets into empty clips in order"),
         ];
-        for (v, label, tip) in views {
-            let on = view == v;
-            let text = if on { RichText::new(label).color(Color32::WHITE) } else { RichText::new(label) };
-            let fill = if on { ACCENT } else { ui.visuals().widgets.inactive.bg_fill };
-            if ui.add(egui::Button::new(text).fill(fill)).on_hover_text(tip).clicked() && !on {
-                nav.run("storyboard.view", json!({ "view": v.as_str() }));
-            }
+        let options: Vec<(&str, bool, &str)> = views.iter().map(|(v, l, t)| (*l, view == *v, *t)).collect();
+        if let Some(i) = crate::widgets::segmented(ui, &options, c.control) {
+            nav.run("storyboard.view", json!({ "view": views[i].0.as_str() }));
         }
-        ui.spacing_mut().item_spacing.x = 12.0;
-        let generated = nav.session.generated_from().is_some();
-        match track {
-            Some((bpm, len)) if generated => {
-                ui.label(format!("♪ {tname} · {} BPM · {}", fmt_bpm(bpm), short_time(len)));
-                regenerate_controls(nav, ui);
-            }
-            Some((bpm, len)) => {
-                let current = format!("♪ {tname} · {} BPM · {}", fmt_bpm(bpm), short_time(len));
-                egui::ComboBox::from_id_salt("sb-track").selected_text(current).width(240.0).show_ui(ui, |ui| {
-                    for (label, b, secs) in DEMO_TRACKS {
-                        if ui.selectable_label(false, *label).clicked() {
-                            nav.run("storyboard.recut", json!({ "bpm": b, "seconds": secs }));
-                        }
-                    }
-                });
-            }
-            None => {
-                ui.weak("♪ + Add track (step 8)");
-            }
-        }
-        let (can_undo, can_redo) = (nav.session.can_undo_storyboard(), nav.session.can_redo_storyboard());
-        if ui.add_enabled(can_undo, egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
-            nav.run("storyboard.undo", json!({}));
-        }
-        if ui.add_enabled(can_redo, egui::Button::new("Redo")).on_hover_text("Ctrl+Y").clicked() {
-            nav.run("storyboard.redo", json!({}));
-        }
-        let _ = total;
-        crate::strip_view::transport_controls(nav, ui);
+        ui.add_space(6.0);
+        crate::widgets::divider(ui);
+        let rest = ui.available_rect_before_wrap();
+        ui.scope_builder(
+            egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.set_clip_rect(rest.intersect(ui.clip_rect()));
+                ui.spacing_mut().item_spacing.x = 10.0;
+                story_controls(nav, ui, c);
+            },
+        );
     });
+}
+
+/// The story's name, style and length, the song and its pacing / length, Undo / Redo and the
+/// transport: the middle of the storyboard's workspace row.
+fn story_controls(nav: &mut Navigator, ui: &mut Ui, c: crate::theme::Chrome) {
+    let Some(board) = nav.session.storyboard().cloned() else { return };
+    ui.label(RichText::new(&board.name).size(13.0).strong().color(c.strong));
+    let style = board.format.clone().unwrap_or_else(|| "No preset".into());
+    ui.label(RichText::new(format!("{style} · {}", short_time(board.total()))).monospace().size(11.0).color(c.meta));
+    let track = board.track.as_ref().map(|t| (t.bpm.get(), t.duration));
+    let tname = track_name(&board);
+    let generated = nav.session.generated_from().is_some();
+    match track {
+        Some((bpm, len)) if generated => {
+            ui.label(RichText::new(format!("♪ {tname} · {} BPM · {}", fmt_bpm(bpm), short_time(len))).color(c.muted));
+            regenerate_controls(nav, ui);
+        }
+        Some((bpm, len)) => {
+            let current = format!("♪ {tname} · {} BPM · {}", fmt_bpm(bpm), short_time(len));
+            egui::ComboBox::from_id_salt("sb-track").selected_text(current).width(240.0).show_ui(ui, |ui| {
+                for (label, b, secs) in DEMO_TRACKS {
+                    if ui.selectable_label(false, *label).clicked() {
+                        nav.run("storyboard.recut", json!({ "bpm": b, "seconds": secs }));
+                    }
+                }
+            });
+        }
+        None => {
+            ui.label(RichText::new("♪ + Add track (step 8)").color(c.meta));
+        }
+    }
+    let (can_undo, can_redo) = (nav.session.can_undo_storyboard(), nav.session.can_redo_storyboard());
+    if ui.add_enabled(can_undo, egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+        nav.run("storyboard.undo", json!({}));
+    }
+    if ui.add_enabled(can_redo, egui::Button::new("Redo")).on_hover_text("Ctrl+Y").clicked() {
+        nav.run("storyboard.redo", json!({}));
+    }
+    crate::strip_view::transport_controls(nav, ui);
 }
 
 /// Storyboard mode's main area: Inspector on the right, Shot map in the middle.
@@ -231,6 +229,9 @@ fn shot_map(nav: &mut Navigator, ui: &mut Ui) {
             let row = (i / per_row) as f32;
             let min = area.min + vec2(col * (TILE.x + GAP_X), row * (cell_h + GAP_Y));
             let tile = Rect::from_min_size(min, TILE);
+            if i == 0 {
+                nav.state.storyboard.map_first_tile = Some(tile);
+            }
             if !ui.is_rect_visible(tile.expand(CAPTION_H)) {
                 prev_scene = Some(clip.scene_id);
                 continue;

@@ -267,6 +267,8 @@ pub(crate) struct SbUi {
     pub(crate) area_drag: Option<(u32, assetcraft_storyboard::TextBox)>,
     /// How far the Inspector's widest row ran past its panel last frame (0 when it fits).
     pub(crate) inspector_overflow: f32,
+    /// Where the Shot map drew its first tile last frame (tests click it).
+    pub(crate) map_first_tile: Option<egui::Rect>,
     /// A clip's length mid-drag (SR1: a card's edge or the Inspector's Duration), committed as
     /// one `storyboard.resize` when the drag ends.
     pub(crate) resize_drag: Option<ResizeDrag>,
