@@ -351,7 +351,35 @@ pub(crate) fn playhead(nav: &mut Navigator, ctx: &egui::Context) -> Ticks {
 }
 
 /// ⏮ ▶/⏸ and the live timecode, for the mode bar.
-pub(crate) fn transport_controls(nav: &mut Navigator, ui: &mut Ui) {
+/// The transport bar's height (UI clean-up 2).
+pub(crate) const TRANSPORT_H: f32 = 30.0;
+
+/// The transport bar above the Strip (UI clean-up 2, Paul 2026-12-04: "do step 1 and step 2"):
+/// ⏮ ▶ and the time at its left, the listening volume and (Strip only) the zoom at its right. It
+/// moved here from the workspace row so that row only names the story. Also under the Shot map,
+/// so Space and ▶ play the Cut in every view.
+pub(crate) fn transport_bar(nav: &mut Navigator, ui: &mut Ui) {
+    let c = crate::theme::chrome(ui.visuals());
+    let frame = egui::Frame::NONE
+        .fill(c.window)
+        .inner_margin(egui::Margin::symmetric(10, 0))
+        .stroke(Stroke::new(1.0, c.border));
+    egui::Panel::bottom("sb-transport").exact_size(TRANSPORT_H).resizable(false).frame(frame).show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            play_controls(nav, ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Right to left: the zoom first (it ends the row), then the volume.
+                if zoom_controls(nav, ui) {
+                    crate::widgets::divider(ui);
+                }
+                volume_control(nav, ui);
+            });
+        });
+    });
+}
+
+/// ⏮, ▶/⏸ and "now / total".
+fn play_controls(nav: &mut Navigator, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let at = playhead(nav, &ctx);
     let total = nav.session.storyboard().map(Storyboard::total).unwrap_or(Ticks::ZERO);
@@ -370,47 +398,56 @@ pub(crate) fn transport_controls(nav: &mut Navigator, ui: &mut Ui) {
         format!("{} / {}", at.timecode(), total.timecode())
     };
     ui.label(RichText::new(time).font(FontId::monospace(12.0)));
-    // The song's level in the mix (V1): one `storyboard.trackLevel` when the slider is let go.
-    // The song's volume lives on the AUDIO row as its volume line (V3; Paul, 2026-11-15: "move the
-    // volume control onto the audio track"); the bar keeps the listening volume.
-    // The listening volume (V2): how loud it plays here, at once and saved; not exported.
-    ui.separator();
+}
+
+/// The listening volume (V2): how loud it plays here, at once and saved; not exported. The
+/// song's level in the mix lives on the AUDIO row as its volume line (V3). One compact
+/// "🔊 80%" button with the slider in its popup (UI clean-up 1).
+fn volume_control(nav: &mut Navigator, ui: &mut Ui) {
     let mut v = nav.session.listen_volume();
-    ui.label("🔊");
-    let r = ui
-        .add_sized(vec2(90.0, 16.0), egui::Slider::new(&mut v, 0.0..=1.0).show_value(false))
-        .on_hover_text("How loud the Cut plays while you edit (saved; the exported video uses the Song level)");
-    if r.changed() {
+    let config =
+        egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let inner =
+        egui::containers::menu::MenuButton::new(RichText::new(format!("🔊 {:>3.0}%", v * 100.0)).monospace().small())
+            .config(config)
+            .ui(ui, |ui| {
+                ui.label("Listening volume");
+                ui.add_sized(vec2(140.0, 16.0), egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).changed()
+            });
+    inner.0.on_hover_text("How loud the Cut plays while you edit (saved; the exported video uses the Song level)");
+    if inner.1.is_some_and(|r| r.inner) {
         nav.run("storyboard.listenVolume", json!({ "volume": v }));
     }
-    ui.label(RichText::new(format!("{:>3.0}%", v * 100.0)).monospace().small());
-    // The Strip's zoom (Z1): − / + by halves and doubles, Fit for the whole Cut; Ctrl+wheel
-    // over the Strip zooms around the pointer.
-    if nav.session.board_view() == assetcraft_engine::BoardView::Strip {
-        ui.separator();
-        let zoom = nav.session.strip_zoom();
-        let (lo, hi) = assetcraft_engine::STRIP_ZOOM_RANGE;
-        if ui
-            .add_enabled(zoom > lo, egui::Button::new("−"))
-            .on_hover_text("Zoom out (Ctrl+wheel over the Strip)")
-            .clicked()
-        {
-            nav.run("storyboard.zoom", json!({ "by": 0.5 }));
-        }
-        ui.label(RichText::new(format!("{:>4.0}%", zoom * 100.0)).monospace().small());
-        if ui
-            .add_enabled(zoom < hi, egui::Button::new("+"))
-            .on_hover_text("Zoom in to see the waveform and single frames")
-            .clicked()
-        {
-            nav.run("storyboard.zoom", json!({ "by": 2.0 }));
-        }
-        if ui.button("Fit").on_hover_text("The whole Cut in view").clicked() {
-            let w = nav.state.storyboard.view.map_or(1200.0, |(_, _, w)| w);
-            let secs = total.as_secs_f64().max(1.0) as f32;
-            nav.run("storyboard.zoom", json!({ "zoom": fit_zoom(w, secs) }));
-        }
+}
+
+/// The Strip's zoom (Z1): − / + by halves and doubles, Fit for the whole Cut; Ctrl+wheel over
+/// the Strip zooms around the pointer. Drawn right to left (Fit, +, %, −); `false` outside the
+/// Strip.
+fn zoom_controls(nav: &mut Navigator, ui: &mut Ui) -> bool {
+    if nav.session.board_view() != BoardView::Strip {
+        return false;
     }
+    let total = nav.session.storyboard().map(Storyboard::total).unwrap_or(Ticks::ZERO);
+    let zoom = nav.session.strip_zoom();
+    let (lo, hi) = assetcraft_engine::STRIP_ZOOM_RANGE;
+    if ui.button("Fit").on_hover_text("The whole Cut in view").clicked() {
+        let w = nav.state.storyboard.view.map_or(1200.0, |(_, _, w)| w);
+        let secs = total.as_secs_f64().max(1.0) as f32;
+        nav.run("storyboard.zoom", json!({ "zoom": fit_zoom(w, secs) }));
+    }
+    if ui
+        .add_enabled(zoom < hi, egui::Button::new("+"))
+        .on_hover_text("Zoom in to see the waveform and single frames")
+        .clicked()
+    {
+        nav.run("storyboard.zoom", json!({ "by": 2.0 }));
+    }
+    ui.label(RichText::new(format!("{:>4.0}%", zoom * 100.0)).monospace().small());
+    if ui.add_enabled(zoom > lo, egui::Button::new("−")).on_hover_text("Zoom out (Ctrl+wheel over the Strip)").clicked()
+    {
+        nav.run("storyboard.zoom", json!({ "by": 0.5 }));
+    }
+    true
 }
 
 /// The zoom that shows `secs` of Cut in a Strip `width` points wide, with its margins (Z1).
@@ -526,6 +563,7 @@ pub(crate) fn show(nav: &mut Navigator, ui: &mut Ui) {
         }
         timeline(nav, ui, &board, index, at);
     });
+    transport_bar(nav, ui);
     let width = if fill { FILL_CONTENT_W } else { CONTENT_W };
     egui::Panel::left("sb-content").exact_size(width).resizable(false).show(ui, |ui| {
         content_panel(nav, ui, &board, index, fill);
@@ -536,7 +574,7 @@ pub(crate) fn show(nav: &mut Navigator, ui: &mut Ui) {
         });
     }
     egui::CentralPanel::default().show(ui, |ui| viewer(nav, ui, &board, index, at, fill));
-    toast(nav, ui.ctx(), height);
+    toast(nav, ui.ctx(), height + TRANSPORT_H);
 }
 
 // ---- Content panel -------------------------------------------------------------------------

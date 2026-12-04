@@ -95,38 +95,47 @@ pub(crate) fn storyboard_bar(nav: &mut Navigator, ui: &mut Ui) {
 fn story_controls(nav: &mut Navigator, ui: &mut Ui, c: crate::theme::Chrome) {
     let Some(board) = nav.session.storyboard().cloned() else { return };
     ui.label(RichText::new(&board.name).size(13.0).strong().color(c.strong));
+    // One meta line: "<style> · <length> · ♪ <song> ▾" (UI clean-up 3, Paul 2026-12-04: "Once the
+    // storyboard is created, your suggestion works for the song"). The Start screen's track list
+    // (search, tempo filters, sort) is where a story's song is first picked.
     let style = board.format.clone().unwrap_or_else(|| "No preset".into());
-    ui.label(RichText::new(format!("{style} · {}", short_time(board.total()))).monospace().size(11.0).color(c.meta));
+    let meta = |t: String| RichText::new(t).monospace().size(11.0).color(c.meta);
     let track = board.track.as_ref().map(|t| (t.bpm.get(), t.duration));
     let tname = track_name(&board);
     let generated = nav.session.generated_from().is_some();
-    match track {
-        Some((bpm, len)) if generated => {
-            ui.label(RichText::new(format!("♪ {tname} · {} BPM · {}", fmt_bpm(bpm), short_time(len))).color(c.muted));
-            regenerate_controls(nav, ui);
-        }
-        Some((bpm, len)) => {
-            let current = format!("♪ {tname} · {} BPM · {}", fmt_bpm(bpm), short_time(len));
-            egui::ComboBox::from_id_salt("sb-track").selected_text(current).width(240.0).show_ui(ui, |ui| {
-                for (label, b, secs) in DEMO_TRACKS {
-                    if ui.selectable_label(false, *label).clicked() {
-                        nav.run("storyboard.recut", json!({ "bpm": b, "seconds": secs }));
-                    }
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(meta(format!("{style} · {} ·", short_time(board.total()))));
+        match track {
+            Some((bpm, len)) => {
+                let whole = format!("♪ {tname} · {} BPM · {}", fmt_bpm(bpm), short_time(len));
+                if generated {
+                    // A generated story changes its song from the Start screen (Pacing / Length here).
+                    ui.label(meta(format!("♪ {tname}"))).on_hover_text(whole);
+                } else {
+                    let button = egui::Button::new(meta(format!("♪ {tname} ▾")).color(c.muted)).frame(false);
+                    let (r, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                            for (label, b, secs) in DEMO_TRACKS {
+                                if ui.selectable_label(false, *label).clicked() {
+                                    nav.run("storyboard.recut", json!({ "bpm": b, "seconds": secs }));
+                                }
+                            }
+                        });
+                    });
+                    r.on_hover_text(format!("{whole}\nClick to pick another song"));
                 }
-            });
+            }
+            None => {
+                ui.label(meta("♪ + Add track (step 8)".into()));
+            }
         }
-        None => {
-            ui.label(RichText::new("♪ + Add track (step 8)").color(c.meta));
-        }
+    });
+    if generated && track.is_some() {
+        regenerate_controls(nav, ui);
     }
-    let (can_undo, can_redo) = (nav.session.can_undo_storyboard(), nav.session.can_redo_storyboard());
-    if ui.add_enabled(can_undo, egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
-        nav.run("storyboard.undo", json!({}));
-    }
-    if ui.add_enabled(can_redo, egui::Button::new("Redo")).on_hover_text("Ctrl+Y").clicked() {
-        nav.run("storyboard.redo", json!({}));
-    }
-    crate::strip_view::transport_controls(nav, ui);
+    // UI clean-up 2 (Paul, 2026-12-04): Undo / Redo live in the Edit menu and on Ctrl+Z / Ctrl+Y;
+    // ⏮ ▶, the time, the volume and the zoom moved to the transport bar above the Strip.
 }
 
 /// Storyboard mode's main area: Inspector on the right, Shot map in the middle.
@@ -157,11 +166,13 @@ pub(crate) fn show(nav: &mut Navigator, ui: &mut Ui) {
         crate::strip_view::show(nav, ui);
         return;
     }
+    // Full width, under the Inspector too.
+    crate::strip_view::transport_bar(nav, ui);
     egui::Panel::right("sb-inspector").exact_size(INSPECTOR_W).resizable(false).show(ui, |ui| {
         inspector(nav, ui);
     });
     egui::CentralPanel::default().show(ui, |ui| shot_map(nav, ui));
-    crate::strip_view::toast(nav, ui.ctx(), 0.0);
+    crate::strip_view::toast(nav, ui.ctx(), crate::strip_view::TRANSPORT_H);
 }
 
 /// Lengths offered when generating from a track: seconds (`None` = whole track) and label.
