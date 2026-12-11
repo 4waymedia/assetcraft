@@ -119,6 +119,20 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     }
 }
 
+/// GPU-1 (Paul, 2026-12-11: froze on clicking the Start screen's Frame section): the graphics
+/// driver's own reasons go in the log. wgpu reports a lost device (a driver reset, the GPU out of
+/// memory) to the window surface only as "Validation", and egui-wgpu then panics on its next
+/// buffer write, so before this the log never said why. Also: a wgpu error outside an error
+/// scope is logged here instead of wgpu's default, which panics.
+fn gpu_diagnostics(device: &eframe::egui_wgpu::wgpu::Device) {
+    device.set_device_lost_callback(|reason, message| {
+        log::error!(target: "assetcraft", "graphics device lost ({reason:?}): {message}");
+    });
+    device.on_uncaptured_error(Arc::new(|error| {
+        log::error!(target: "assetcraft", "graphics error: {error}");
+    }));
+}
+
 fn main() -> ExitCode {
     let path = prefs_file::config_path();
     // The log beside prefs.json (`diag`): frame and surface trouble, panics.
@@ -191,6 +205,9 @@ fn main() -> ExitCode {
         if let Some(instance) = &app.instance {
             let ctx = cc.egui_ctx.clone();
             instance.watch(move || ctx.request_repaint());
+        }
+        if let Some(gpu) = &cc.wgpu_render_state {
+            gpu_diagnostics(&gpu.device);
         }
         Ok(Box::new(app))
     };
