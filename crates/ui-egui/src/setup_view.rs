@@ -38,20 +38,25 @@ pub(crate) fn current(nav: &Navigator, target: Target) -> FrameSpec {
     }
 }
 
-/// The Dimension, Frame rate and Crop rows, as a grid of `columns` 2. Each change runs the
-/// target's command at once.
+/// The Dimension, Frame rate and Crop rows. Each change runs the target's command at once.
+///
+/// Where there is room (the Setup window) they are a grid of 2 columns, the label beside its row;
+/// in a narrow column (the Start screen's, 300 px) each label sits above its row and the rows
+/// wrap, so they fit the column (Paul, 2026-12-11: "fix that right panel being cut off": the grid
+/// was wider than the column, and the column slid off the window's right edge).
 pub(crate) fn controls(nav: &mut Navigator, ui: &mut Ui, target: Target, id: &str) {
     let frame = current(nav, target);
     let mut change: Option<Value> = None;
-    egui::Grid::new(("frame-setup", id)).num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-        ui.label("Dimension");
-        ui.vertical(|ui| {
+    let stacked = ui.available_width() < STACK_BELOW;
+    let combo_w = if stacked { (ui.available_width() - 8.0).clamp(120.0, 220.0) } else { 220.0 };
+    let body = |ui: &mut Ui, change: &mut Option<Value>| {
+        row(ui, stacked, "Dimension", |ui| {
             let name = frame
                 .preset
                 .as_deref()
                 .and_then(assetcraft_storyboard::frame_preset)
                 .map_or_else(|| "Custom".to_owned(), |p| p.name.to_owned());
-            egui::ComboBox::from_id_salt(("frame-preset", id)).selected_text(name).width(220.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(("frame-preset", id)).selected_text(name).width(combo_w).show_ui(ui, |ui| {
                 let mut group = "";
                 for p in FRAME_PRESETS {
                     if p.group != group {
@@ -61,12 +66,12 @@ pub(crate) fn controls(nav: &mut Navigator, ui: &mut Ui, target: Target, id: &st
                     let on = frame.preset.as_deref() == Some(p.id);
                     let label = format!("{}   {} × {}", p.name, p.width, p.height);
                     if ui.selectable_label(on, label).on_hover_text(p.for_).clicked() && !on {
-                        change = Some(json!({ "preset": p.id }));
+                        *change = Some(json!({ "preset": p.id }));
                     }
                 }
             });
             // The size itself: typing a value makes it custom.
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let (mut w, mut h) = (frame.width, frame.height);
                 let (lo, hi) = assetcraft_storyboard::FRAME_SIDE_RANGE;
                 let rw = ui.add(egui::DragValue::new(&mut w).range(lo..=hi).speed(2.0).suffix(" px"));
@@ -76,24 +81,22 @@ pub(crate) fn controls(nav: &mut Navigator, ui: &mut Ui, target: Target, id: &st
                 let even = |v: u32| v - v % 2;
                 let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
                 if (done(&rw) || done(&rh)) && (even(w), even(h)) != (frame.width, frame.height) {
-                    change = Some(json!({ "width": even(w), "height": even(h) }));
+                    *change = Some(json!({ "width": even(w), "height": even(h) }));
                 }
             });
         });
-        ui.end_row();
-        ui.label("Frame rate");
-        ui.horizontal(|ui| {
-            for fps in FRAME_RATES {
-                if ui.selectable_label(frame.fps == fps, fps.to_string()).clicked() && frame.fps != fps {
-                    change = Some(json!({ "fps": fps }));
+        row(ui, stacked, "Frame rate", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for fps in FRAME_RATES {
+                    if ui.selectable_label(frame.fps == fps, fps.to_string()).clicked() && frame.fps != fps {
+                        *change = Some(json!({ "fps": fps }));
+                    }
                 }
-            }
-            ui.weak("fps");
+                ui.weak("fps");
+            });
         });
-        ui.end_row();
-        ui.label("Crop");
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+        row(ui, stacked, "Crop", |ui| {
+            ui.horizontal_wrapped(|ui| {
                 for (fill, tip) in [
                     (Fill::Vertical, "The shot's height fills the frame: a wide shot in a tall frame loses its sides"),
                     (
@@ -104,23 +107,44 @@ pub(crate) fn controls(nav: &mut Navigator, ui: &mut Ui, target: Target, id: &st
                     if ui.selectable_label(frame.fill == fill, fill.label()).on_hover_text(tip).clicked()
                         && frame.fill != fill
                     {
-                        change = Some(json!({ "fill": fill }));
+                        *change = Some(json!({ "fill": fill }));
                     }
                 }
             });
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.weak("Snap to");
                 for snap in Snap::ALL {
                     if ui.selectable_label(frame.snap == snap, snap.label()).clicked() && frame.snap != snap {
-                        change = Some(json!({ "snap": snap }));
+                        *change = Some(json!({ "snap": snap }));
                     }
                 }
             });
         });
-        ui.end_row();
-    });
+    };
+    if stacked {
+        ui.vertical(|ui| body(ui, &mut change));
+    } else {
+        egui::Grid::new(("frame-setup", id)).num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| body(ui, &mut change));
+    }
     if let Some(p) = change {
         nav.run(target.command(), p);
+    }
+}
+
+/// Narrower than this, `controls` puts each label above its row (the Start screen's column).
+const STACK_BELOW: f32 = 340.0;
+
+/// One labelled row of `controls`: in the grid, the label then the row; stacked, a small label
+/// above it.
+fn row(ui: &mut Ui, stacked: bool, label: &str, add: impl FnOnce(&mut Ui)) {
+    if stacked {
+        ui.label(RichText::new(label).small().weak());
+        ui.vertical(add);
+        ui.add_space(6.0);
+    } else {
+        ui.label(label);
+        ui.vertical(add);
+        ui.end_row();
     }
 }
 
